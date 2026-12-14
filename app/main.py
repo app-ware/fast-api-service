@@ -61,7 +61,13 @@ def create_app(settings: Settings | None = None, provider: ChatProvider | None =
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         # Location and error type only. Never the submitted value (FastAPI's default echoes it back).
-        fields = [{"loc": list(err.get("loc", ())), "type": err.get("type")} for err in exc.errors()]
+        fields = []
+        for err in exc.errors():
+            loc = list(err.get("loc", ()))
+            # Unknown context keys can themselves contain private text.
+            if loc[:2] == ["body", "context"]:
+                loc = loc[:2]
+            fields.append({"loc": loc, "type": err.get("type")})
         return _error(422, "invalid_request", "The request is invalid.", fields=fields)
 
     @app.exception_handler(StarletteHTTPException)

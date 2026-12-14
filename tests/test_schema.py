@@ -1,4 +1,4 @@
-"""Strict request schema: only the five known properties, exact types, the pilot matrix, empty facts."""
+"""Strict request schema, exact types, the field matrix and empty facts."""
 
 from typing import Any
 
@@ -39,7 +39,7 @@ def test_unknown_properties_are_rejected(
 
 
 @pytest.mark.parametrize("missing", ["fieldId", "action", "language", "text", "facts"])
-def test_every_property_is_required(client: TestClient, missing: str) -> None:
+def test_required_rewrite_properties(client: TestClient, missing: str) -> None:
     payload = body()
     del payload[missing]
     assert post(client, payload).status_code == 422

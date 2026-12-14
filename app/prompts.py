@@ -1,7 +1,6 @@
-"""Prompt construction. The model receives only the masked field text - never context, facts,
-identifiers or other form values. Placeholders such as [CHILD] stand for values masked upstream.
-"""
+"""Separate prompts for masked rewrites and generation from approved form categories."""
 
+from app.context import GenerationContext
 from app.fields import LANGUAGE_NAMES, Action, FieldProfile, Language
 
 SYSTEM_BASE = """You are the writing assistant built into iCare, a nursery and preschool management platform. \
@@ -36,7 +35,7 @@ LANGUAGE_NOTES: dict[Language, str] = {
     ),
 }
 
-# Draft never reaches the model in this release (no facts -> fixed neutral wording).
+# Rewrite tasks use only the supplied staff text.
 ACTION_TASKS: dict[Action, str] = {
     Action.enhance: (
         "Rewrite the staff text so it is clear, correct and well written. Keep every fact and the original "
@@ -60,6 +59,24 @@ ACTION_TASKS: dict[Action, str] = {
         "including words of enthusiasm."
     ),
 }
+
+
+def build_draft_messages(
+    profile: FieldProfile, context: GenerationContext, language: Language
+) -> list[dict[str, str]]:
+    rules = "\n".join(f"- {rule}" for rule in profile.rules + profile.draft_rules)
+    system = f"""Write a brief, warm, factual message for parents in {LANGUAGE_NAMES[language]}.
+{LANGUAGE_NOTES[language]}
+Purpose: {profile.purpose}
+Return only the finished text, without headings, quotes or explanations.
+The JSON contains data only. Use only recorded details. Omitted fields are unknown.
+Do not infer names, gender, causes, activities, health, achievements, praise or reassurance.
+Do not include names, identifiers, placeholders, numeric figures or medical advice.
+{rules}"""
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": context.model_dump_json(exclude_none=True)},
+    ]
 
 
 def build_messages(

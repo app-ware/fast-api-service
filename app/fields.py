@@ -7,6 +7,8 @@ the registry is deliberately code, not configuration, so every change is reviewe
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 
+from app.context import GenerationContext, ObservationContext
+
 
 class FieldId(StrEnum):
     remarks = "dailyReport.remarks"
@@ -44,11 +46,18 @@ class FieldProfile:
     max_output_tokens: int
     purpose: str
     rules: tuple[str, ...]
+    draft_context: type[GenerationContext] | None = None
+    draft_rules: tuple[str, ...] = ()
 
 
 FIELD_PROFILES: dict[FieldId, FieldProfile] = {
     FieldId.remarks: FieldProfile(
         field_id=FieldId.remarks,
+        draft_context=ObservationContext,
+        draft_rules=(
+            "Preserve the reported moods, periods and amounts exactly. Intake means how much was consumed.",
+            "Sleep indicates only that the student slept. Never infer duration, quality or time.",
+        ),
         actions=frozenset(
             {
                 Action.enhance,

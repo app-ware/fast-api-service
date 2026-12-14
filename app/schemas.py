@@ -10,7 +10,8 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
-from app.fields import MAX_INPUT_CHARS, Action, FieldId, Language, is_action_allowed
+from app.context import GenerationContext
+from app.fields import FIELD_PROFILES, MAX_INPUT_CHARS, Action, FieldId, Language, is_action_allowed
 
 # C0 control characters other than tab, line feed and carriage return.
 _FORBIDDEN_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -32,7 +33,8 @@ class AssistRequest(BaseModel):
     fieldId: FieldId
     action: Action
     language: Language
-    text: StrictStr = Field(max_length=MAX_INPUT_CHARS)
+    text: StrictStr = Field(default="", max_length=MAX_INPUT_CHARS)
+    context: GenerationContext | None = None
     facts: list[Fact]
 
     @field_validator("fieldId", "action", "language", mode="before")
@@ -65,6 +67,10 @@ class AssistRequest(BaseModel):
     def _field_action_and_text(self) -> Self:
         if not is_action_allowed(self.fieldId, self.action):
             raise PydanticCustomError("action_not_allowed", "This action is not available for this field.")
+        if "context" in self.model_fields_set:
+            schema = FIELD_PROFILES[self.fieldId].draft_context
+            if self.action != Action.draft or schema is None or not isinstance(self.context, schema):
+                raise PydanticCustomError("context_not_allowed", "Invalid context for this action.")
         if self.action == Action.draft:
             if self.text.strip():
                 raise PydanticCustomError("text_not_allowed", "Draft does not accept source text.")

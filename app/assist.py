@@ -1,7 +1,6 @@
 """The Assist use case: validated request in, validated suggestion out.
 
-No Nursery API client, database, roster, history or context builder exists in this service. The
-only inputs are the masked field text and the (pilot: always empty) facts the caller sent.
+No Nursery API client, database, roster, history or context builder exists in this service.
 """
 
 import asyncio
@@ -15,7 +14,7 @@ from app.errors import AIError
 from app.fields import FIELD_PROFILES, Action
 from app.neutral_drafts import neutral_draft
 from app.output import validate_output
-from app.prompts import build_messages
+from app.prompts import build_draft_messages, build_messages
 from app.provider import ChatProvider
 from app.schemas import AssistRequest, AssistResponse
 
@@ -32,13 +31,14 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
     outcome = "ok"
     tokens = (0, 0)
     try:
-        if request.action == Action.draft:
-            # Pilot: facts are always empty, so Draft is the reviewed neutral wording. No provider call.
-            text = neutral_draft(request.fieldId, request.language)
-            return AssistResponse(requestId=request_id, text=text, lang=request.language)
-
         profile = FIELD_PROFILES[request.fieldId]
-        messages = build_messages(profile, request.action, request.text, request.language)
+        if request.action == Action.draft:
+            if not request.context or not request.context.has_details:
+                text = neutral_draft(request.fieldId, request.language)
+                return AssistResponse(requestId=request_id, text=text, lang=request.language)
+            messages = build_draft_messages(profile, request.context, request.language)
+        else:
+            messages = build_messages(profile, request.action, request.text, request.language)
         try:
             completion = await asyncio.wait_for(
                 provider.complete(messages, max_tokens=profile.max_output_tokens),

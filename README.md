@@ -1,6 +1,6 @@
 # iCare AI writing service (private)
 
-A small FastAPI service that turns **already-masked** field text into one suggestion. It is called only by the Nursery API (NestJS). The Nursery API does authorization, scope checks, masking and restoration.
+A small FastAPI service that rewrites masked field text or drafts a suggestion from approved form categories. It is called only by the Nursery API (NestJS). The Nursery API does authorization, scope checks, context validation, masking and restoration.
 
 This service has **no** Nursery API client, database, roster, history or context builder. Its only inputs are the request body and its own configuration.
 
@@ -8,10 +8,14 @@ This service has **no** Nursery API client, database, roster, history or context
 
 `POST /internal/v1/text/assist`. It requires the `X-Internal-API-Key` header, a dedicated server-to-server key.
 
-**Request.** It has exactly these properties; anything else returns `422`.
+**Request.** Unknown properties return `422`. Example rewrite and contextual draft requests follow.
 
 ```json
 { "fieldId": "dailyReport.remarks", "action": "enhance", "language": "en", "text": "[CHILD] red a story.", "facts": [] }
+```
+
+```json
+{ "fieldId": "dailyReport.remarks", "action": "draft", "language": "en", "context": { "actor": "student", "moodMorning": "happy", "lunch": "half", "slept": true }, "facts": [] }
 ```
 
 | Property | Rule |
@@ -19,7 +23,8 @@ This service has **no** Nursery API client, database, roster, history or context
 | `fieldId` | `dailyReport.remarks` or `dailyReport.notes` |
 | `action` | Must be allowed for the field (matrix below) |
 | `language` | Output language: `en`, `ar` or `fr` |
-| `text` | String, at most 4,000 characters, no control characters. Non-blank for rewrites; empty for Draft. |
+| `text` | String, at most 4,000 characters, no control characters. Required and non-blank for rewrites. Empty or omitted for Draft. |
+| `context` | Optional object for Observation Draft only. See the categories below. |
 | `facts` | Required, and must be `[]` in this release (`facts_not_allowed` otherwise) |
 
 **Response.**
@@ -52,9 +57,14 @@ This service has **no** Nursery API client, database, roster, history or context
 ## Safety behaviour
 
 - **Authentication first.** A guard middleware checks the key, with constant-time comparison, on every path except `/health` before any body is read or parsed. An unset key means every call is refused with `503`. The body is capped at 32 KB.
-- **No facts in the pilot.** More detail may only clarify what the text already says. The prompt forbids new events, activities, achievements, observations, feelings, times, quantities, foods or people. Output that introduces a number not present in the input is rejected.
-- **Draft without facts never calls the model.** It returns the reviewed neutral sentence for the field and language (below), or `draft_unavailable` if an entry has been withdrawn.
-- **Output checks.** The service rejects a truncated answer (`finish_reason=length`), an empty or over-long answer, a placeholder the input did not contain, the wrong script for the requested language, and new numbers (rewrites only).
+- **Rewrites** use only the masked text. More detail may only clarify what the text already says.
+- **Observation Draft** makes one model call for a warm suggestion of up to four sentences. Only the following optional categories are allowed. Omit unrecorded values. Names, identifiers, dates, free text, health readings, hygiene and custom fields are excluded.
+  - `actor` defaults to `student`, its only permitted value.
+  - `moodMorning`, `moodNoon` and `moodAfternoon` accept `happy`, `neutral` or `sad`.
+  - `breakfast`, `lunch`, `snack`, `water` and `milk` accept `all`, `half` or `nothing` consumed.
+  - `slept` accepts only `true`. Unanswered sleep and zero duration are indistinguishable.
+- **Draft without details never calls the model.** An absent, empty or actor-only context returns the neutral sentence for the field and language (below), or `draft_unavailable` if an entry has been withdrawn.
+- **Output checks.** The service rejects a truncated answer (`finish_reason=length`), an empty or over-long answer, a placeholder the input did not contain, the wrong script for the requested language, and new numbers (except translation).
 - **Provider.** It calls an OpenAI-compatible `/chat/completions` endpoint (OpenRouter by default) over httpx, with no retries and no redirects. It uses a bounded per-call timeout and a 25 s whole-request deadline, and is cancelled when the caller disconnects. OpenRouter is asked to deny data collection and route to zero-data-retention endpoints. That is a routing preference, not a contractual guarantee.
 - **Logging.** One metadata line per request: request id, field, action, language, input length, outcome code, token counts and latency. It never contains text, prompts or answers. Unexpected exceptions are logged by type only and returned as `internal_error`.
 
