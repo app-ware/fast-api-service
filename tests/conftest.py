@@ -66,7 +66,7 @@ def body(**overrides: Any) -> dict[str, Any]:
         "fieldId": "dailyReport.remarks",
         "action": "enhance",
         "language": "en",
-        "text": "[CHILD] red a story with [PERSON_1].",
+        "text": "[CHILD] red a story.",
         "facts": [],
     }
     payload.update(overrides)

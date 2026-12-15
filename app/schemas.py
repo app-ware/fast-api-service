@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, m
 from pydantic_core import PydanticCustomError
 
 from app.context import GenerationContext
-from app.fields import FIELD_PROFILES, MAX_INPUT_CHARS, Action, FieldId, Language, is_action_allowed
+from app.fields import FIELD_PROFILES, MAX_INPUT_CHARS, POLICIES, Action, FieldId, Language, is_action_allowed
 
 # C0 control characters other than tab, line feed and carriage return.
 _FORBIDDEN_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -69,8 +69,15 @@ class AssistRequest(BaseModel):
             raise PydanticCustomError("action_not_allowed", "This action is not available for this field.")
         if "context" in self.model_fields_set:
             schema = FIELD_PROFILES[self.fieldId].draft_context
-            if self.action != Action.draft or schema is None or not isinstance(self.context, schema):
+            if self.context and self.context.root.keys() - POLICIES[self.fieldId]["context"].keys():
+                raise PydanticCustomError("extra_forbidden", "Unknown context property.")
+            if self.action != Action.draft or not schema or self.context is None:
                 raise PydanticCustomError("context_not_allowed", "Invalid context for this action.")
+            self.context.validate_policy(self.fieldId)
+        elif self.action == Action.draft and POLICIES[self.fieldId]["required"]:
+            raise PydanticCustomError("context_required", "Generation context is required.")
+        if len(self.text) > POLICIES[self.fieldId]["maxChars"]:
+            raise PydanticCustomError("text_too_long", "Text is too long.")
         if self.action == Action.draft:
             if self.text.strip():
                 raise PydanticCustomError("text_not_allowed", "Draft does not accept source text.")

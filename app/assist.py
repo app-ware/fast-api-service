@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 
 from app.config import Settings
 from app.errors import AIError
-from app.fields import FIELD_PROFILES, Action
+from app.fields import FIELD_PROFILES, POLICIES, Action
 from app.neutral_drafts import neutral_draft
 from app.output import validate_output
 from app.prompts import build_draft_messages, build_messages
@@ -29,7 +29,8 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
     request_id = str(uuid.uuid4())
     started = time.monotonic()
     outcome = "ok"
-    tokens = (0, 0)
+    tokens: tuple[int | None, int | None] = (None, None)
+    cost: str | None = None
     try:
         profile = FIELD_PROFILES[request.fieldId]
         if request.action == Action.draft:
@@ -48,10 +49,20 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
             raise AIError(
                 504, "deadline_exceeded", "The suggestion took too long. Please try again."
             ) from exc
+        cost = str(completion.cost) if completion.cost is not None else None
         tokens = (completion.input_tokens, completion.output_tokens)
         text = validate_output(
-            completion, source=request.text, action=request.action, language=request.language
+            completion,
+            source=request.text,
+            action=request.action,
+            language=request.language,
+            required=request.context.tokens(request.fieldId) if request.context else (),
         )
+
+        if len(text) > POLICIES[request.fieldId]["maxChars"]:
+            raise AIError(502, "output_too_long", "Suggestion is too long.")
+        if POLICIES[request.fieldId]["editor"] == "input" and ("\n" in text or "\r" in text):
+            raise AIError(502, "invalid_format", "Invalid suggestion format.")
         return AssistResponse(requestId=request_id, text=text, lang=request.language)
     except AIError as error:
         outcome = error.code
@@ -76,6 +87,7 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
                 "language": request.language.value,
                 "input_chars": len(request.text),
                 "outcome": outcome,
+                "cost_usd": cost,
                 "input_tokens": tokens[0],
                 "output_tokens": tokens[1],
                 "latency_ms": round((time.monotonic() - started) * 1000),

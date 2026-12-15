@@ -65,6 +65,15 @@ def build_draft_messages(
     profile: FieldProfile, context: GenerationContext, language: Language
 ) -> list[dict[str, str]]:
     rules = "\n".join(f"- {rule}" for rule in profile.rules + profile.draft_rules)
+    tokens = context.tokens(profile.field_id)
+    if tokens:
+        return [
+            {
+                "role": "system",
+                "content": f"Write a brief, warm message in {LANGUAGE_NAMES[language]}. {LANGUAGE_NOTES[language]} Purpose: {profile.purpose}. Return only the message. Do not invent names, numbers, locations, links, commitments or details. Copy each supplied placeholder exactly once, unchanged. Use no other placeholders.",
+            },
+            {"role": "user", "content": " ".join(tokens)},
+        ]
     system = f"""Write a brief, warm, factual message for parents in {LANGUAGE_NAMES[language]}.
 {LANGUAGE_NOTES[language]}
 Purpose: {profile.purpose}

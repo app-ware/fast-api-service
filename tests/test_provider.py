@@ -19,7 +19,9 @@ def provider_for(
     handler: Callable[[httpx.Request], httpx.Response], **settings: object
 ) -> OpenAICompatibleProvider:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return OpenAICompatibleProvider(make_settings(**settings), client)
+    from tests.test_expansion import route
+
+    return OpenAICompatibleProvider(make_settings(route_approval=route(), **settings), client)
 
 
 def ok(content: object = "Answer.", finish: str = "stop") -> httpx.Response:
@@ -27,7 +29,7 @@ def ok(content: object = "Answer.", finish: str = "stop") -> httpx.Response:
         200,
         json={
             "choices": [{"message": {"content": content}, "finish_reason": finish}],
-            "usage": {"prompt_tokens": 12, "completion_tokens": 3},
+            "usage": {"cost": 0, "prompt_tokens": 12, "completion_tokens": 3},
         },
     )
 
@@ -43,17 +45,24 @@ def test_request_shape_and_privacy_preferences() -> None:
         seen.append(request)
         return ok()
 
-    completion = run(provider_for(handler, provider_base_url="https://llm.example/v1/"))
+    completion = run(provider_for(handler))
     request = seen[0]
-    assert str(request.url) == "https://llm.example/v1/chat/completions"
+    assert str(request.url) == "https://openrouter.ai/api/v1/chat/completions"
     assert request.headers["Authorization"] == "Bearer provider-key"
     payload = json.loads(request.content)
     assert payload["model"] == "test/model"
     assert payload["max_tokens"] == 250
     assert payload["stream"] is False
     assert payload["messages"] == MESSAGES
-    assert payload["provider"] == {"data_collection": "deny", "zdr": True}
-    assert payload["reasoning"] == {"effort": "minimal"}
+    assert payload["provider"] == {
+        "data_collection": "deny",
+        "zdr": True,
+        "only": ["test-endpoint"],
+        "allow_fallbacks": False,
+        "require_parameters": True,
+        "max_price": {"prompt": 0, "completion": 0, "request": 0},
+    }
+    assert "reasoning" not in payload
     assert "models" not in payload
     assert completion.text == "Answer."  # type: ignore[attr-defined]
     assert completion.output_tokens == 3  # type: ignore[attr-defined]
@@ -66,10 +75,9 @@ def test_fallback_models_and_reasoning_are_configurable() -> None:
         seen.append(request.content)
         return ok()
 
-    run(provider_for(handler, provider_fallback_models=["vendor/fallback"], provider_reasoning_effort=None))
-    payload = json.loads(seen[0])
-    assert payload["models"] == ["test/model", "vendor/fallback"]
-    assert "reasoning" not in payload
+    with pytest.raises(AIError):
+        run(provider_for(handler, provider_fallback_models=["vendor/fallback"]))
+    assert not seen
 
 
 def test_missing_provider_configuration_never_calls_out() -> None:
@@ -144,12 +152,13 @@ def test_transport_failures_map_to_fixed_codes(exc: Exception, code: str) -> Non
     assert info.value.code == code
 
 
-def test_privacy_preferences_can_be_turned_off_for_other_providers() -> None:
+def test_privacy_preferences_cannot_be_disabled() -> None:
     seen: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.content)
         return ok()
 
-    run(provider_for(handler, provider_openrouter_privacy=False))
-    assert "provider" not in json.loads(seen[0])
+    with pytest.raises(AIError):
+        run(provider_for(handler, provider_openrouter_privacy=False))
+    assert not seen

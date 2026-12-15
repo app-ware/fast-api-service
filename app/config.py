@@ -8,11 +8,32 @@ API docs off, production mode.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class RouteApproval(BaseModel):
+    """Expiring operator evidence for one exact model/endpoint, reviewed outside inference."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    model: str = Field(pattern=r"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+(:free)?$")
+    endpoint: str = Field(pattern=r"^[a-zA-Z0-9_./-]+$")
+    reasoning: str | None = None
+    expires_at: int
+    license_review: str = Field(min_length=1)
+    pricing_review: str = Field(min_length=1)
+    compatibility_review: str = Field(min_length=1)
+    privacy_review: str = Field(min_length=1)
+    free_open_source: Literal[True]
+    strict_zdr: Literal[True]
+    single_process_verified: Literal[True]
+    rpm: int = Field(gt=0, le=10000)
+    daily: int = Field(gt=0, le=1000000)
+    concurrent: int = Field(gt=0, le=1000)
+
+
 class Settings(BaseSettings):
+    route_approval: RouteApproval | None = None
     model_config = SettingsConfigDict(
         env_prefix="AI_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
@@ -23,7 +44,7 @@ class Settings(BaseSettings):
     # Distinct from every other iCare service key. Unset = every /internal call is refused (503).
     internal_api_key: SecretStr | None = None
 
-    # OpenAI-compatible chat-completions provider (OpenRouter by default). Credentials stay here only.
+    # OpenAI-compatible chat-completions provider (OpenRouter only). Credentials stay here only.
     provider_base_url: str = "https://openrouter.ai/api/v1"
     provider_api_key: SecretStr | None = None
     provider_model: str = ""
@@ -32,12 +53,9 @@ class Settings(BaseSettings):
     # These are requests to the router, not a contractual retention guarantee.
     provider_openrouter_privacy: bool = True
     provider_temperature: float = 0.3
-    # OpenRouter fallback models, tried in order if the primary is unavailable (JSON list in the env).
+    # Nonempty legacy fallback lists disable unqualified routing.
     provider_fallback_models: list[str] = []
-    # OpenRouter reasoning effort. Hidden reasoning can use up the whole output budget and return an
-    # empty answer; "minimal" gives 0 reasoning tokens on Gemini Flash models. Empty = provider default.
-    provider_reasoning_effort: str | None = "minimal"
-
+    provider_reasoning_effort: str | None = None
     # Overall deadline for one Assist request inside this service (provider call included).
     request_deadline_seconds: float = 25.0
     # Hard cap on the raw request body, checked before JSON parsing.

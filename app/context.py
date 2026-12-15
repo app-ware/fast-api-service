@@ -1,39 +1,27 @@
-"""Only closed sets of form values may be used as generation context."""
+"""Shared strict shape, validated against the selected field at the request boundary."""
 
-from typing import Literal, Self
-
-from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
+from pydantic import RootModel, StrictBool, StrictStr
 from pydantic_core import PydanticCustomError
 
-Mood = Literal["happy", "neutral", "sad"]
-Intake = Literal["all", "half", "nothing"]
+from app.fields import POLICIES, FieldId
 
 
-class ObservationContext(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class GenerationContext(RootModel[dict[str, StrictBool | StrictStr]]):
+    def validate_policy(self, field: FieldId) -> None:
+        policy = POLICIES[field]
+        allowed = policy["context"]
+        if (
+            not allowed
+            or any(k not in allowed or v not in allowed[k] for k, v in self.root.items())
+            or not set(policy["required"]).issubset(self.root)
+        ):
+            raise PydanticCustomError("invalid_context", "Invalid generation context.")
+        if field == FieldId.remarks:
+            self.root.setdefault("actor", "student")
 
-    actor: Literal["student"] = "student"
-    moodMorning: Mood | None = None
-    moodNoon: Mood | None = None
-    moodAfternoon: Mood | None = None
-    breakfast: Intake | None = None
-    lunch: Intake | None = None
-    snack: Intake | None = None
-    water: Intake | None = None
-    milk: Intake | None = None
-    slept: StrictBool | None = None
-
-    @model_validator(mode="after")
-    def _only_recorded_values(self) -> Self:
-        # Zero minutes is also the default for unanswered sleep, so never infer "did not sleep".
-        if self.slept is False or any(getattr(self, key) is None for key in self.model_fields_set):
-            raise PydanticCustomError("invalid_context", "Omit unrecorded values.")
-        return self
+    def tokens(self, field: FieldId) -> tuple[str, ...]:
+        return tuple(t for k, t in POLICIES[field]["tokens"].items() if k in self.root)
 
     @property
     def has_details(self) -> bool:
-        return bool(self.model_fields_set - {"actor"})
-
-
-# Extend this union and the corresponding field profile together when enrolling a new form.
-type GenerationContext = ObservationContext
+        return bool(self.root.keys() - {"actor"})
