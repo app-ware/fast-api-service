@@ -18,7 +18,7 @@ REWRITE_PAIRS = [
     (field_id.value, action.value)
     for field_id, profile in FIELD_PROFILES.items()
     for action in sorted(profile.actions, key=lambda a: a.value)
-    if action != Action.draft
+    if action != Action.draft and field_id != FieldId.certificate_description
 ]
 
 
@@ -43,7 +43,7 @@ def test_matrix_is_exactly_the_approved_pilot() -> None:
         "translate",
         "draft",
     }
-    assert set(FIELD_PROFILES) == {FieldId.remarks, FieldId.notes}
+    assert set(FIELD_PROFILES) == set(FieldId) and len(FieldId) == 25
 
 
 @pytest.mark.parametrize(("field_id", "action"), REWRITE_PAIRS)
@@ -63,7 +63,7 @@ def test_every_supported_rewrite_pair_generates_once(
     assert set(data) == {"requestId", "text", "lang"}
     assert data["lang"] == language
     assert len(provider.calls) == 1
-    expected_tokens = 350 if field_id == "dailyReport.remarks" else 250
+    expected_tokens = FIELD_PROFILES[FieldId(field_id)].max_output_tokens
     assert provider.calls[0]["max_tokens"] == expected_tokens
 
 

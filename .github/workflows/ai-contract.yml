@@ -1,0 +1,41 @@
+name: Writing contract
+on:
+  workflow_dispatch:
+    inputs:
+      angular_sha:
+        required: true
+        type: string
+      nursery_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: app-ware/iCareWebApp
+          ref: ${{ inputs.angular_sha }}
+          path: web
+          token: ${{ secrets.AI_CONTRACT_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: app-ware/NurseryServices-Web
+          ref: ${{ inputs.nursery_sha }}
+          path: nursery
+          token: ${{ secrets.AI_CONTRACT_READ_TOKEN }}
+          persist-credentials: false
+      - name: Compare the three candidate revisions
+        env:
+          WEB_REV: ${{ inputs.angular_sha }}
+          API_REV: ${{ inputs.nursery_sha }}
+        run: |
+          test "$(git -C web rev-parse HEAD)" = "$WEB_REV"
+          test "$(git -C nursery rev-parse HEAD)" = "$API_REV"
+          python3 scripts/sync_fields.py --web web --nursery nursery

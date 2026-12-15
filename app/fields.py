@@ -1,18 +1,14 @@
-"""The pilot field registry: exactly two fields and their approved action matrix.
+"""Canonical writing profiles and stricter Daily Report instructions."""
 
-Adding a field here is a product, privacy and security decision (see the integration plan);
-the registry is deliberately code, not configuration, so every change is reviewed.
-"""
-
+import json
 from dataclasses import dataclass
 from enum import Enum, StrEnum
+from typing import Any
 
-from app.context import GenerationContext, ObservationContext
+from app.fields_generated import MANIFEST
+from app.fields_generated import FieldId as FieldId
 
-
-class FieldId(StrEnum):
-    remarks = "dailyReport.remarks"
-    notes = "dailyReport.notes"
+POLICIES: dict[str, dict[str, Any]] = {row["fieldId"]: row for row in json.loads(MANIFEST)["fields"]}
 
 
 class Action(Enum):
@@ -46,14 +42,14 @@ class FieldProfile:
     max_output_tokens: int
     purpose: str
     rules: tuple[str, ...]
-    draft_context: type[GenerationContext] | None = None
+    draft_context: bool = False
     draft_rules: tuple[str, ...] = ()
 
 
 FIELD_PROFILES: dict[FieldId, FieldProfile] = {
     FieldId.remarks: FieldProfile(
         field_id=FieldId.remarks,
-        draft_context=ObservationContext,
+        draft_context=True,
         draft_rules=(
             "Preserve the reported moods, periods and amounts exactly. Intake means how much was consumed.",
             "Sleep indicates only that the student slept. Never infer duration, quality or time.",
@@ -94,5 +90,25 @@ FIELD_PROFILES: dict[FieldId, FieldProfile] = {
 }
 
 
+for key, row in POLICIES.items():
+    field = FieldId(key)
+    actions = frozenset(Action(value) for value in row["actions"])
+    if field in FIELD_PROFILES:
+        if FIELD_PROFILES[field].actions != actions:
+            raise RuntimeError("Daily Report policy drift")
+        continue
+    FIELD_PROFILES[field] = FieldProfile(
+        field_id=field,
+        actions=actions,
+        max_output_tokens=row["maxTokens"],
+        purpose=row["profile"],
+        rules=(
+            "Preserve intent and facts. No invented commitments, names, contacts or links.",
+            "Return one line only." if row["editor"] == "input" else "Keep the original structure.",
+        ),
+        draft_context=bool(row["context"]),
+    )
+
+
 def is_action_allowed(field_id: FieldId, action: Action) -> bool:
-    return action in FIELD_PROFILES[field_id].actions
+    return bool(POLICIES[field_id]["enabled"]) and action in FIELD_PROFILES[field_id].actions

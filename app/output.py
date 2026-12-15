@@ -3,6 +3,7 @@ into something that looks plausible. The Nursery API validates placeholders agai
 """
 
 import re
+from collections import Counter
 
 from app.errors import AIError
 from app.fields import MAX_OUTPUT_CHARS, Action, Language
@@ -46,9 +47,13 @@ def _numbers(text: str) -> set[str]:
     return {n.lstrip("0") or "0" for n in _DIGITS.findall(_PLACEHOLDER.sub(" ", text).translate(_DIGIT_MAP))}
 
 
-def validate_output(completion: Completion, *, source: str, action: Action, language: Language) -> str:
+def validate_output(
+    completion: Completion, *, source: str, action: Action, language: Language, required: tuple[str, ...] = ()
+) -> str:
     if completion.finish_reason == "length":
         raise _fail("output_truncated", "The suggestion was cut off. Please try again.")
+    if completion.finish_reason != "stop":
+        raise _fail("output_rejected", "Incomplete suggestion.")
     text = _clean(completion.text)
     if not text:
         raise _fail("empty_output", "The writing model returned an empty suggestion.")
@@ -56,7 +61,20 @@ def validate_output(completion: Completion, *, source: str, action: Action, lang
         raise _fail("output_too_long", "The suggestion is too long to use.")
 
     # Placeholders: the model may only reuse those it was given.
-    allowed = set(_PLACEHOLDER.findall(source))
+
+    allowed = set(required) if required else set(_PLACEHOLDER.findall(source))
+    actual = Counter(_PLACEHOLDER.findall(text))
+    if (required and actual != Counter(required)) or re.search(
+        r"\[\[|\]\]|[［］]|<[^>]+>|https?://|[\w.+-]+@[\w.-]+", text, re.I
+    ):
+        raise _fail("unexpected_placeholder", "Invalid suggestion structure.")
+    if required and re.search(r"[\[\]]", _PLACEHOLDER.sub("", text)):
+        raise _fail("unexpected_placeholder", "Invalid generation markers.")
+    if action != Action.draft and (
+        actual - Counter(_PLACEHOLDER.findall(source))
+        or (action != Action.shorten and set(actual) != allowed)
+    ):
+        raise _fail("unexpected_placeholder", "Invalid protected values.")
     if any(token not in allowed for token in _PLACEHOLDER.findall(text)):
         raise _fail("unexpected_placeholder", "The suggestion could not be used safely.")
 

@@ -1,4 +1,11 @@
-# iCare AI writing service (private)
+# iCare AI writing service
+
+Read [the expansion handover](docs/IMPLEMENTATION.md), [the placement ledger](docs/PLACEMENTS.md) and [the source guide](docs/STUDY.md) first. External execution is disabled until the reviewed configuration is present. Certificates remain blocked.
+
+## Historical Daily Report reference
+
+The following reference describes the original two-field release. Its field list and configuration have been superseded. The neutral wording review requirement remains open.
+
 
 A small FastAPI service that rewrites masked field text or drafts a suggestion from approved form categories. It is called only by the Nursery API (NestJS). The Nursery API does authorization, scope checks, context validation, masking and restoration.
 

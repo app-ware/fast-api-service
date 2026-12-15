@@ -14,6 +14,7 @@ ALLOWED_FIELDS = (
     "language",
     "input_chars",
     "outcome",
+    "cost_usd",
     "input_tokens",
     "output_tokens",
     "latency_ms",
