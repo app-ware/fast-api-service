@@ -20,7 +20,10 @@ class GenerationContext(RootModel[dict[str, StrictBool | StrictStr]]):
             self.root.setdefault("actor", "student")
 
     def tokens(self, field: FieldId) -> tuple[str, ...]:
-        return tuple(t for k, t in POLICIES[field]["tokens"].items() if k in self.root)
+        policy = POLICIES[field]
+        if subject := policy.get("draftSubject"):
+            return (subject,)
+        return tuple(t for k, t in policy["tokens"].items() if k in self.root)
 
     @property
     def has_details(self) -> bool:

@@ -2,6 +2,7 @@
 
 Routes:
 - ``GET  /health``                    liveness only, no credential.
+- ``GET  /internal/v1/text/readiness`` authenticated Nest contract check.
 - ``POST /internal/v1/text/assist``   the only business route; Nursery API credential required.
 
 There is no CORS (no browser ever calls this service), and API docs exist only in development.
@@ -19,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.assist import ClientDisconnected, generate, run_unless_disconnected
 from app.config import Settings, get_settings
 from app.errors import AIError
+from app.fields_generated import DIGEST
 from app.provider import ChatProvider, OpenAICompatibleProvider
 from app.schemas import AssistRequest, AssistResponse
 from app.security import InternalGuardMiddleware
@@ -32,8 +34,16 @@ def _error(status: int, code: str, message: str, **extra: object) -> JSONRespons
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, **extra}})
 
 
-def create_app(settings: Settings | None = None, provider: ChatProvider | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, provider: ChatProvider | None = None, *, local_mock: bool = False
+) -> FastAPI:
     settings = settings or get_settings()
+    if local_mock and (
+        settings.app_env != "development"
+        or provider is None
+        or isinstance(provider, OpenAICompatibleProvider)
+    ):
+        raise ValueError("Local mocks require an isolated development provider.")
     docs_enabled = settings.app_env == "development"
     owned_provider = provider is None
     chat_provider: ChatProvider = provider or OpenAICompatibleProvider(settings)
@@ -80,12 +90,37 @@ def create_app(settings: Settings | None = None, provider: ChatProvider | None =
         logger.error("unexpected_error", extra={"error_type": type(exc).__name__})
         return _error(500, "internal_error", "The writing service failed unexpectedly.")
 
+    @app.get("/internal/v1/text/readiness")
+    async def readiness() -> dict[str, str | bool]:
+        # Nest checks the shared manifest before sending field data. Never spend quota here.
+        configured = isinstance(chat_provider, OpenAICompatibleProvider) and chat_provider.configured()
+        classifier = isinstance(chat_provider, OpenAICompatibleProvider) and chat_provider.classifier
+        result: dict[str, str | bool] = {
+            "contract": DIGEST,
+            "configured": configured or local_mock,
+            "classifierConfigured": local_mock or bool(classifier and classifier.eligible()),
+        }
+        if local_mock:
+            result["mocked"] = True
+        if settings.app_env == "development":
+            result["syntheticOnly"] = True
+        return result
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.post("/internal/v1/text/assist", response_model=AssistResponse)
     async def text_assist(body: AssistRequest, request: Request) -> AssistResponse | Response:
+        if settings.app_env == "development" and (
+            local_mock or body.action.value != "draft" or (body.context and body.context.has_details)
+        ):
+            if (
+                request.headers.get("x-icare-synthetic") != "development"
+                or not request.client
+                or request.client.host not in ("127.0.0.1", "::1")
+            ):
+                raise AIError(403, "synthetic_only", "Development access is restricted.")
         try:
             return await run_unless_disconnected(
                 generate(body, settings, chat_provider), request.is_disconnected

@@ -50,7 +50,7 @@ def test_request_shape_and_privacy_preferences() -> None:
     assert str(request.url) == "https://openrouter.ai/api/v1/chat/completions"
     assert request.headers["Authorization"] == "Bearer provider-key"
     payload = json.loads(request.content)
-    assert payload["model"] == "test/model"
+    assert payload["model"] == "test/model:free"
     assert payload["max_tokens"] == 250
     assert payload["stream"] is False
     assert payload["messages"] == MESSAGES
@@ -75,7 +75,7 @@ def test_fallback_models_and_reasoning_are_configurable() -> None:
         seen.append(request.content)
         return ok()
 
-    with pytest.raises(AIError):
+    with pytest.raises(ValueError, match=":free"):
         run(provider_for(handler, provider_fallback_models=["vendor/fallback"]))
     assert not seen
 

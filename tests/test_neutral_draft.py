@@ -12,12 +12,12 @@ from tests.conftest import AUTH, FakeProvider, body
 URL = "/internal/v1/text/assist"
 
 EXPECTED = {
-    ("dailyReport.remarks", "en"): "No observation details have been included in this report.",
-    ("dailyReport.remarks", "fr"): "Aucun détail d'observation n'a été inclus dans ce rapport.",
-    ("dailyReport.remarks", "ar"): "لم يتم تضمين أي تفاصيل للملاحظة في هذا التقرير.",
-    ("dailyReport.notes", "en"): "No practical notes have been included in this report.",
-    ("dailyReport.notes", "fr"): "Aucune note pratique n'a été incluse dans ce rapport.",
-    ("dailyReport.notes", "ar"): "لم يتم تضمين أي ملاحظات عملية في هذا التقرير.",
+    ("dailyReport.remarks", "en"): "No observation details are included in this report for [CHILD].",
+    ("dailyReport.remarks", "fr"): "Ce rapport ne contient pas d’observation concernant [CHILD].",
+    ("dailyReport.remarks", "ar"): "لا يتضمن هذا التقرير تفاصيل ملاحظة تخص [CHILD].",
+    ("dailyReport.notes", "en"): "No practical notes are included in this report for [CHILD].",
+    ("dailyReport.notes", "fr"): "Ce rapport ne contient pas de note pratique concernant [CHILD].",
+    ("dailyReport.notes", "ar"): "لا يتضمن هذا التقرير ملاحظات عملية تخص [CHILD].",
 }
 
 # Words that would assert something about the child or the day: activity, food, sleep, mood,
@@ -63,7 +63,7 @@ def test_wording_asserts_nothing_about_the_child_or_the_day(key: tuple[str, str]
     _, language = key
     assert re.search(FORBIDDEN[language], wording, flags=re.IGNORECASE) is None
     assert not re.search(r"\d", wording)
-    assert "[" not in wording
+    assert wording.count("[CHILD]") == 1 and "[" not in wording.replace("[CHILD]", "")
 
 
 def test_whitespace_only_text_is_accepted_for_draft(client: TestClient, provider: FakeProvider) -> None:
