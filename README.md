@@ -1,6 +1,8 @@
 # iCare AI writing service
 
-Read [the expansion handover](docs/IMPLEMENTATION.md), [the placement ledger](docs/PLACEMENTS.md) and [the source guide](docs/STUDY.md) first. External execution is disabled until the reviewed configuration is present. Certificates remain blocked.
+For normal signed-in development on ports 4200, 4444 and 8001, use the [OpenRouter startup and configuration guide](docs/NORMAL_DEVELOPMENT.md).
+
+Historical references include [the expansion handover](docs/IMPLEMENTATION.md), [the placement ledger](docs/PLACEMENTS.md) and [the source guide](docs/STUDY.md). External execution is disabled until the reviewed configuration is present. Certificates remain blocked.
 
 ## Historical Daily Report reference
 
