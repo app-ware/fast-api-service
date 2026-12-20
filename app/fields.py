@@ -49,22 +49,13 @@ class FieldProfile:
 FIELD_PROFILES: dict[FieldId, FieldProfile] = {
     FieldId.remarks: FieldProfile(
         field_id=FieldId.remarks,
-        draft_context=True,
+        draft_context=bool(POLICIES[FieldId.remarks]["context"]),
         draft_rules=(
             "Preserve the reported moods, periods and amounts exactly. Intake means how much was consumed.",
             "Sleep indicates only that the student slept. Never infer duration, quality or time.",
         ),
-        actions=frozenset(
-            {
-                Action.enhance,
-                Action.shorten,
-                Action.warmer,
-                Action.more_detail,
-                Action.translate,
-                Action.draft,
-            }
-        ),
-        max_output_tokens=350,
+        actions=frozenset(Action(value) for value in POLICIES[FieldId.remarks]["actions"]),
+        max_output_tokens=POLICIES[FieldId.remarks]["maxTokens"],
         purpose="The teacher's observation of the child's day in the daily report. Parents read it in the iCare app.",
         rules=(
             "Kind and specific. If something was difficult (ate little, cried, slept badly), say it gently but "
@@ -74,10 +65,8 @@ FIELD_PROFILES: dict[FieldId, FieldProfile] = {
     ),
     FieldId.notes: FieldProfile(
         field_id=FieldId.notes,
-        actions=frozenset(
-            {Action.enhance, Action.shorten, Action.warmer, Action.formal, Action.translate, Action.draft}
-        ),
-        max_output_tokens=250,
+        actions=frozenset(Action(value) for value in POLICIES[FieldId.notes]["actions"]),
+        max_output_tokens=POLICIES[FieldId.notes]["maxTokens"],
         purpose=(
             "Practical notes for parents in the daily report, such as items to bring, reminders or care "
             "instructions."
@@ -94,8 +83,6 @@ for key, row in POLICIES.items():
     field = FieldId(key)
     actions = frozenset(Action(value) for value in row["actions"])
     if field in FIELD_PROFILES:
-        if FIELD_PROFILES[field].actions != actions:
-            raise RuntimeError("Daily Report policy drift")
         continue
     FIELD_PROFILES[field] = FieldProfile(
         field_id=field,

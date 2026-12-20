@@ -197,3 +197,102 @@ def test_logs_never_contain_text_or_answers(
         assert SENTINEL not in record.getMessage()
         assert SENTINEL not in str(record.__dict__)
     assert any(getattr(r, "outcome", None) == "ok" for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("lang", "action", "source", "answer", "error"),
+    [
+        (
+            "ar",
+            "translate",
+            "Tomorrow there will be a reading activity at the library.",
+            "غدًا ستكون هناك نشاط قراءة في المكتبة.",
+            "output_rejected",
+        ),
+        (
+            "fr",
+            "enhance",
+            "activité lecture demain bibliothèque",
+            "Demain, nous irons à la bibliothèque pour participer à une activité de lecture en famille.",
+            "unsupported_content",
+        ),
+        (
+            "en",
+            "formal",
+            "Reading activity tomorrow at library",
+            "The family reading activity will take place tomorrow at the library.",
+            "unsupported_content",
+        ),
+        ("ar", "enhance", "نشاط قراءة غدًا", "غدًا نشاط قراءة مع العائلة.", "unsupported_content"),
+        ("fr", "translate", "Reading tomorrow.", "Lecture avec les familles demain.", "unsupported_content"),
+        ("fr", "shorten", "Apportez 2 livres pour le 15.", "Apportez 2 livres.", "unsupported_content"),
+        ("ar", "translate", "Bring 2 books.", "أحضروا ٣ كتب.", "unsupported_content"),
+        ("en", "formal", "Bring 2 books and 2 pens.", "Bring 2 books.", "unsupported_content"),
+        (
+            "fr",
+            "translate",
+            "[CHILD] read. [CHILD] drew.",
+            "[CHILD] a lu et dessiné.",
+            "unexpected_placeholder",
+        ),
+        ("en", "enhance", "[CHILD] read.", "[CHILD] read with [PERSON_3].", "unexpected_placeholder"),
+    ],
+)
+def test_rewrite_fidelity_fails_closed_once(client, provider, lang, action, source, answer, error):
+    provider.reply = Completion(answer, "stop")
+    response = post(client, body(fieldId="dailyReport.notes", text=source, action=action, language=lang))
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == error
+    assert answer not in response.text and len(provider.calls) == 1 and not provider.reviews
+
+
+@pytest.mark.parametrize(
+    ("lang", "action", "source", "answer"),
+    [
+        (
+            "ar",
+            "translate",
+            "Tomorrow there will be a reading activity at the library.",
+            "غداً سيكون هناك نشاط قراءة في المكتبة.",
+        ),
+        ("ar", "enhance", "أنشطة قراءة غدا", "غدًا ستكون هناك نشاطات للقراءة."),
+        (
+            "fr",
+            "enhance",
+            "activité lecture demain bibliothèque",
+            "L'activité lecture aura lieu demain à la bibliothèque.",
+        ),
+        ("fr", "translate", "Read with your family.", "Lisez en famille."),
+        ("ar", "translate", "Read with your family.", "اقرؤوا مع العائلة."),
+        ("en", "formal", "Family reading tomorrow.", "The family reading activity is tomorrow."),
+        ("fr", "translate", "[CHILD] arrived at 3pm.", "[CHILD] est arrivé à 15h."),
+        ("ar", "shorten", "يرجى إحضار ٢ من الكتب", "أحضروا 2 من الكتب."),
+        ("en", "shorten", "Please, please bring 2 books by 3pm.", "Bring 2 books by 3pm."),
+        ("fr", "formal", "[CHILD] a 2 livres.", "[CHILD] possède 2 livres."),
+    ],
+)
+def test_supported_wording_and_quantities(client, provider, lang, action, source, answer):
+    provider.reply = Completion(answer, "stop")
+    response = post(client, body(fieldId="dailyReport.notes", text=source, action=action, language=lang))
+    assert response.status_code == 200, response.text
+    assert response.json()["text"] == answer
+    assert len(provider.calls) == 1 and not provider.reviews
+
+
+@pytest.mark.parametrize(
+    ("source", "result", "language", "status"),
+    [
+        ("Meet at 3pm.", "الموعد الساعة ٣ مساءً.", "ar", 200),
+        ("Meet at 3pm.", "الموعد الساعة ٣ صباحًا.", "ar", 502),
+        ("Meet at 3:00pm.", "Rendez-vous à 15 h.", "fr", 200),
+        ("Meet at 3pm.", "Rendez-vous à 15h00.", "fr", 200),
+        ("الموعد الساعة ٣ مساءً.", "Meet at 4pm.", "en", 502),
+    ],
+)
+def test_translated_clock_fidelity(client, provider, source, result, language, status):
+    provider.reply = Completion(result, "stop")
+    response = post(
+        client, body(fieldId="dailyReport.notes", text=source, action="translate", language=language)
+    )
+    assert response.status_code == status
+    assert len(provider.calls) == 1 and not provider.reviews

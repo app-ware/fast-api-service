@@ -8,7 +8,7 @@ from tests.conftest import AUTH, FakeProvider, body
 
 def route() -> RouteApproval:
     return RouteApproval(
-        model="test/model",
+        model="test/model:free",
         endpoint="test-endpoint",
         expires_at=4102444800,
         license_review="fixture",

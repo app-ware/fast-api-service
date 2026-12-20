@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.0.1",
   "languages": [
     "en",
     "ar",
@@ -20,6 +20,7 @@
       "fieldId": "dailyReport.remarks",
       "pageState": "menu.reports",
       "scopePolicy": "report",
+      "draftSubject": "[CHILD]",
       "actions": [
         "enhance",
         "shorten",
@@ -89,6 +90,7 @@
       "fieldId": "dailyReport.notes",
       "pageState": "menu.reports",
       "scopePolicy": "report",
+      "draftSubject": "[CHILD]",
       "actions": [
         "enhance",
         "shorten",

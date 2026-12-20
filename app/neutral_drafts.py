@@ -19,14 +19,14 @@ from app.fields import FieldId, Language
 NEUTRAL_DRAFTS: dict[tuple[FieldId, Language], str | None] = {
     # Observation: an observation is a staff statement about the child. The neutral sentence names
     # the observation section only and states that this report carries no observation details.
-    (FieldId.remarks, Language.en): "No observation details have been included in this report.",
-    (FieldId.remarks, Language.fr): "Aucun détail d'observation n'a été inclus dans ce rapport.",
-    (FieldId.remarks, Language.ar): "لم يتم تضمين أي تفاصيل للملاحظة في هذا التقرير.",
+    (FieldId.remarks, Language.en): "No observation details are included in this report for [CHILD].",
+    (FieldId.remarks, Language.fr): "Ce rapport ne contient pas d’observation concernant [CHILD].",
+    (FieldId.remarks, Language.ar): "لا يتضمن هذا التقرير تفاصيل ملاحظة تخص [CHILD].",
     # Notes: practical notes are requests and reminders for parents. The neutral sentence says that
     # this report has none. It does not tell parents that nothing is needed.
-    (FieldId.notes, Language.en): "No practical notes have been included in this report.",
-    (FieldId.notes, Language.fr): "Aucune note pratique n'a été incluse dans ce rapport.",
-    (FieldId.notes, Language.ar): "لم يتم تضمين أي ملاحظات عملية في هذا التقرير.",
+    (FieldId.notes, Language.en): "No practical notes are included in this report for [CHILD].",
+    (FieldId.notes, Language.fr): "Ce rapport ne contient pas de note pratique concernant [CHILD].",
+    (FieldId.notes, Language.ar): "لا يتضمن هذا التقرير ملاحظات عملية تخص [CHILD].",
 }
 
 

@@ -23,9 +23,9 @@ def draft(**overrides: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("language", "reply"),
     [
-        ("en", "Your child was happy this morning."),
-        ("fr", "Votre enfant était de bonne humeur ce matin."),
-        ("ar", "كان طفلكم سعيدًا هذا الصباح."),
+        ("en", "[CHILD] was happy this morning."),
+        ("fr", "[CHILD] était de bonne humeur ce matin."),
+        ("ar", "كان مزاج [CHILD] مبتهجًا هذا الصباح."),
     ],
 )
 def test_partial_context_uses_one_call(
@@ -59,7 +59,7 @@ def test_complete_context_is_data_only(
         "milk": "half",
         "slept": True,
     }
-    provider.reply = Completion(text="Your child slept and ate half of lunch.", finish_reason="stop")
+    provider.reply = Completion(text="[CHILD] slept and ate half of lunch.", finish_reason="stop")
     with caplog.at_level(logging.INFO):
         response = client.post(URL, json=draft(context=context, text=""), headers=AUTH)
     assert response.status_code == 200
@@ -106,7 +106,7 @@ def test_invalid_context_never_reaches_model(
     assert not provider.calls
 
 
-@pytest.mark.parametrize("reply", ["Your child slept for 3 hours.", "[CHILD] slept."])
+@pytest.mark.parametrize("reply", ["[CHILD] slept for 3 hours.", "[CHILD_2] slept."])
 def test_drafts_keep_output_guards(client: TestClient, provider: FakeProvider, reply: str) -> None:
     provider.reply = Completion(text=reply, finish_reason="stop")
     response = client.post(URL, json=draft(context={"slept": True}), headers=AUTH)

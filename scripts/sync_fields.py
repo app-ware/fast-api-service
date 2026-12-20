@@ -22,6 +22,8 @@ for f in fields:
         f["context"]
     ):
         raise SystemExit(f["fieldId"])
+    if f.get("draftSubject") != ("[CHILD]" if f["scopePolicy"] == "report" else None):
+        raise SystemExit("Unexpected draft identity policy")
     if f["enabled"] != (f["number"] != 23) or (f["context"] and "draft" not in f["actions"]):
         raise SystemExit("Unapproved field policy")
 digest = hashlib.sha256(source.encode()).hexdigest()
@@ -37,6 +39,26 @@ ts += (
     """export type AiFieldId = typeof AI_FIELD_IDS[number];
 export type AiLanguage = typeof AI_LANGUAGES[number];
 export type AiAction = typeof AI_ACTIONS[number];
+type ContextFor<F extends AiFieldId> = {
+  -readonly [K in keyof typeof AI_FIELDS[F]['context']]?:
+    typeof AI_FIELDS[F]['context'][K] extends readonly (infer V)[] ? V : never;
+};
+export type AiContextByField = {
+  [F in AiFieldId as keyof ContextFor<F> extends never ? never : F]:
+    ContextFor<F> & Required<Pick<ContextFor<F>, Extract<typeof AI_FIELDS[F]['required'][number], keyof ContextFor<F>>>>;
+};
+export type AiGenerationContext = AiContextByField[keyof AiContextByField];
+
+export function validContext(field: AiFieldId, action: AiAction, raw: unknown): boolean {
+  const policy = AI_FIELDS[field];
+  if (raw === undefined) return action !== 'draft' || !policy.required.length;
+  const schema: Readonly<Record<string, readonly (string | boolean)[]>> = policy.context;
+  return action === 'draft' && Object.keys(schema).length > 0 &&
+    !!raw && typeof raw === 'object' && !Array.isArray(raw) &&
+    Object.entries(raw).every(([key, value]) => Object.hasOwn(schema, key) &&
+      (typeof value === 'string' || typeof value === 'boolean') && schema[key].includes(value)) &&
+    policy.required.every(key => Object.hasOwn(raw, key));
+}
 export const AI_CONTRACT_SHA = '"""
     + digest
     + """';

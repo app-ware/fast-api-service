@@ -9,6 +9,7 @@ import logging
 
 ALLOWED_FIELDS = (
     "request_id",
+    "stage",
     "field_id",
     "action",
     "language",
@@ -18,6 +19,13 @@ ALLOWED_FIELDS = (
     "input_tokens",
     "output_tokens",
     "latency_ms",
+    "attempt_latency_ms",
+    "requested_model",
+    "attempt_model",
+    "successful_model",
+    "attempt_count",
+    "fallback_reason",
+    "provider_error_class",
     "error_type",
 )
 
