@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+from collections.abc import Callable
 
 import uvicorn
 from pydantic import SecretStr
@@ -29,6 +30,7 @@ class LocalWriting:
         deadline: float | None = None,
         request_id: str | None = None,
         classifier: bool = False,
+        check: Callable[[Completion], None] | None = None,
     ) -> Completion:
         system, user = (m["content"] for m in messages)
         if classifier:

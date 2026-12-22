@@ -48,20 +48,43 @@ NODE_ENV=development
 PORT=4444
 AI_SERVICE_URL=http://127.0.0.1:8001
 AI_SERVICE_API_KEY=<same secret as AI_INTERNAL_API_KEY>
-AI_SERVICE_TIMEOUT_MS=30000
+AI_SERVICE_TIMEOUT_MS=45000
 AI_ASSIST_ENABLED_CENTERS=<enabled IDs>
 AI_ASSIST_SYNTHETIC_CENTERS=<test center IDs>
 AI_ASSIST_SYNTHETIC_DATABASES=<icare-host>:<port>/<catalog>|<isecure-host>:<port>/<catalog>
 AI_ASSIST_DISABLED_FIELDS=certificate.description
 AI_ASSIST_ADMISSION_MODE=verified-single-process
-AI_ASSIST_USER_RPM=5
-AI_ASSIST_CENTER_RPM=5
+AI_ASSIST_USER_RPM=10
+AI_ASSIST_CENTER_RPM=10
 AI_ASSIST_CONCURRENCY=1
 ```
 
 The database pin checks both SQL destinations in order. SQL_REQUIRE_TRUSTED_TLS=true still enforces trusted TLS independently. Absent that requirement the existing development connection options apply. FastAPI never connects to SQL.
 
-The model list sets order. AI_DEVELOPMENT_ROUTES limits that list to explicitly authorized model, endpoint, reasoning and role combinations. Removing a role or route revokes it after restart. The generation and classification roles share a single counter when they use the same model. All development calls require a free ID, denied collection, ZDR, a single pinned endpoint, zero price limits and a reported zero cost. Review privacy, licensing and endpoint changes before updating the allowlist. No renewal on each restart. The in-memory rate and concurrency limits assume one process per service. Never restart to get around a limit.
+The model list sets order. AI_DEVELOPMENT_ROUTES limits that list to explicitly authorized model, endpoint, reasoning and role combinations. Removing a role or route revokes it after restart. The generation and classification roles share a single counter when they use the same model. All development calls require a free ID, a single pinned endpoint, zero price limits and a reported zero cost. Routes require denied collection and ZDR unless they set `privacy` to `provider_default` (see below). Review privacy, licensing and endpoint changes before updating the allowlist. No renewal on each restart. The in-memory rate and concurrency limits assume one process per service. Never restart to get around a limit.
+
+### Model order and fallback
+
+| Role | Order |
+| --- | --- |
+| Writer | Gemma 4 31B, GLM 5.3, Nemotron 3.5 Lightning, Gemma 4 26B |
+| Reviewer | GLM 5.3, Gemma 4 31B, Nemotron 3 Ultra, Gemma 4 26B |
+
+Nemotron 3.5 Lightning only writes. In live checks on 22 December 2026 it answered NO to every correct draft without reasoning, and used all 512 tokens before answering with low reasoning. Nemotron 3 Ultra, on the same provider, judged five of five English, French and Arabic samples correctly without reasoning. That sample is small.
+
+AI_PROVIDER_FALLBACK_MODELS and AI_CLASSIFIER_FALLBACK_MODELS set these orders. The next model runs when one is busy, unreachable or too slow. AI_PROVIDER_FALLBACK_ON_REJECTED=true also moves on after a cut-off, empty, invalid or ungrounded answer, a request the model does not accept, or a reviewer answer other than YES or NO. A clear NO is final. An account limit or an unverified cost stops the request.
+
+On 22 December 2026 the operator confirmed that test centers 10000 to 10009 contain only fabricated data and allowed `"privacy":"provider_default"` for the Gemma and Nemotron routes. Their providers may log or train on prompts. Remove that setting before any real data enters those centers. Staging and production reject it. GLM keeps denied collection and ZDR.
+
+The OpenRouter account must also permit those endpoints. In [privacy settings](https://openrouter.ai/settings/privacy), turn off account-wide ZDR-only routing and allow free models that may train on prompts. Otherwise they return 404.
+
+Check every route without opening the portal. This spends up to one free request per route, or two with `--review`.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.check_dev_routes --review
+```
+
+`ineligibility_reasons` names the account setting behind a 404. `model_rate_limit` means that model's pool is busy. `account_quota` means the free allowance is used up. That allowance is shared by all models, so fallback cannot extend it.
 
 ## Production configuration
 
@@ -97,6 +120,6 @@ Retry contextual Complete with a selected mood when capacity returns. A successf
 
 A later Complete request on the normal FastAPI endpoint succeeded with a fabricated happy morning. Generation and classification both succeeded, and the resulting Observation contained the selected mood and a single masked name marker. Other attempts received a shared-pool rate limit with free account requests remaining.
 
-AI_PROVIDER_SHARED_POOL_RETRY_MAX_WAIT_SECONDS=6 allows one extra attempt per stage after a free upstream shared-pool rejection with a positive Retry-After of at most six seconds. The service tries other eligible models first, respects the existing deadline and admission limits, and cancels the wait on disconnect. The classifier can retry only its authorized endpoint. Missing timing, unknown limits and account-wide exhaustion never trigger this retry. A second rejection still shows the localized busy message. Set the value to zero to disable the retry, as in the production example.
+AI_PROVIDER_SHARED_POOL_RETRY_MAX_WAIT_SECONDS=6 allows one extra attempt per stage after a free upstream shared-pool rejection with a positive Retry-After of at most six seconds. The service tries other eligible models first, respects the existing deadline and admission limits, and cancels the wait on disconnect. Each reviewer uses only its authorized endpoint. Missing timing, unknown limits and account-wide exhaustion never trigger this retry. A second rejection still shows the localized busy message. Set the value to zero to disable the retry, as in the production example.
 
 In the later signed-in Chrome session the previously empty Observation was populated and the assistant showed “Text updated. Undo is available.” The free request counter increased by two during that update, with zero daily spend. This check left Save to the user. Provider capacity remains intermittent.

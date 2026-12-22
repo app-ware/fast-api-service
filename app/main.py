@@ -94,11 +94,13 @@ def create_app(
     async def readiness() -> dict[str, str | bool]:
         # Nest checks the shared manifest before sending field data. Never spend quota here.
         configured = isinstance(chat_provider, OpenAICompatibleProvider) and chat_provider.configured()
-        classifier = isinstance(chat_provider, OpenAICompatibleProvider) and chat_provider.classifier
+        classifier = (
+            isinstance(chat_provider, OpenAICompatibleProvider) and chat_provider.classifier_configured()
+        )
         result: dict[str, str | bool] = {
             "contract": DIGEST,
             "configured": configured or local_mock,
-            "classifierConfigured": local_mock or bool(classifier and classifier.eligible()),
+            "classifierConfigured": local_mock or classifier,
         }
         if local_mock:
             result["mocked"] = True

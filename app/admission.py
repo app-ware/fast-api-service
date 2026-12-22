@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from time import monotonic, time
 
-from app.config import RouteApproval, Settings
+from app.config import DevelopmentRoute, RouteApproval, Settings
 from app.errors import AIError, model_not_configured
 
 
@@ -35,7 +35,11 @@ class Admission:
             and s.provider_openrouter_privacy
             and s.provider_api_key
             and s.provider_api_key.get_secret_value()
-            and (s.provider_reasoning_effort is None or a.reasoning == s.provider_reasoning_effort)
+            and (
+                isinstance(a, DevelopmentRoute)
+                or s.provider_reasoning_effort is None
+                or a.reasoning == s.provider_reasoning_effort
+            )
             and not self.blocked
         )
 

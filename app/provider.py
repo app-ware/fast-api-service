@@ -1,13 +1,14 @@
 """The only application module that talks to a language model.
 
-Uses plain httpx without redirects or SDK retries. Ordered fallback and an optional single
-shared-pool retry are bounded by the caller's deadline. Provider errors are mapped
+Uses plain httpx without redirects or SDK retries. Ordered fallback for both roles and an optional
+single shared-pool retry are bounded by the caller's deadline. Provider errors are mapped
 to fixed codes; provider response bodies are never logged or returned.
 """
 
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
@@ -15,7 +16,7 @@ from typing import Any, Protocol
 import httpx
 
 from app.admission import Admission
-from app.config import RouteApproval, Settings
+from app.config import DevelopmentRoute, RouteApproval, Settings
 from app.errors import AIError, model_not_configured
 
 
@@ -83,9 +84,10 @@ def _limit_scope(response: httpx.Response) -> str:
         return "model_rate_limit"
     if source:
         return "account_quota"
-    if scope in ("model", "provider", "endpoint") or (
-        metadata.get("error_type") == "rate_limit_exceeded" and metadata.get("provider_name")
-    ):
+    if scope in ("model", "provider", "endpoint"):
+        return "model_rate_limit"
+    # OpenRouter names the upstream provider only when relaying that provider's own limit.
+    if metadata.get("provider_name"):
         return "model_rate_limit"
     return "unknown_rate_limit"
 
@@ -106,6 +108,7 @@ class ChatProvider(Protocol):
         deadline: float | None = None,
         request_id: str | None = None,
         classifier: bool = False,
+        check: Callable[[Completion], None] | None = None,
     ) -> Completion: ...
 
 
@@ -114,26 +117,33 @@ class OpenAICompatibleProvider:
         self._settings = settings
         self.routes = [Admission(settings, model) for model in settings.models]
         self.admission = self.routes[0]
-        self.classifier: Admission | None = None
+        self.classifiers: list[Admission] = []
         self._all_routes = self.routes.copy()
-        judge = settings.route_for(settings.classifier_model, classifier=True)
-        if judge:
+        for model in settings.classifier_models:
+            judge = settings.route_for(model, classifier=True)
+            if not judge:
+                continue
             # A model approved for both roles must share its actual quota and circuit.
-            self.classifier = next((r for r in self.routes if r.policy == judge), None)
-            if self.classifier is None:
-                self.classifier = Admission(settings, settings.classifier_model)
-                self.classifier.policy = judge
-                self._all_routes.append(self.classifier)
+            reviewer = next((r for r in self.routes if r.policy == judge), None)
+            if reviewer is None:
+                reviewer = Admission(settings, model)
+                reviewer.policy = judge
+                self._all_routes.append(reviewer)
+            self.classifiers.append(reviewer)
+        self.classifier = self.classifiers[0] if self.classifiers else None
         self._account_until = 0.0
         self._quota_exhausted = False
         self._client = client or httpx.AsyncClient(follow_redirects=False, trust_env=False)
 
+    def classifier_configured(self) -> bool:
+        return any(route.eligible() for route in self.classifiers)
+
     def require_classifier(self) -> None:
-        if not self.classifier or not self.classifier.eligible():
+        if not self.classifier_configured():
             raise model_not_configured()
         if time.monotonic() < self._account_until:
             raise _quota() if self._quota_exhausted else _busy()
-        if not self.classifier.available():
+        if not any(route.available() for route in self.classifiers):
             raise _busy()
 
     def configured(self) -> bool:
@@ -151,7 +161,9 @@ class OpenAICompatibleProvider:
         deadline: float | None = None,
         request_id: str | None = None,
         classifier: bool = False,
+        check: Callable[[Completion], None] | None = None,
     ) -> Completion:
+        """Return the first answer that passes ``check``, trying eligible routes in order."""
         settings = self._settings
         loop = asyncio.get_running_loop()
         if deadline is None:
@@ -162,9 +174,7 @@ class OpenAICompatibleProvider:
         routes = self.routes
         if classifier:
             self.require_classifier()
-            if self.classifier is None:
-                raise model_not_configured()
-            routes = [self.classifier]
+            routes = self.classifiers
         # Give every eligible fallback priority. Only a rejection before inference
         # from a free shared pool with explicit Retry-After may repeat a route.
         pool_retry: Admission | None = None
@@ -201,18 +211,26 @@ class OpenAICompatibleProvider:
                             result = await self._send(route, messages, max_tokens, budget, classifier)
                     except TimeoutError as exc:
                         raise _timeout() from exc
-                    return result
+                # Outside the reservation: a rejected answer is not a provider outage.
+                if check is not None:
+                    try:
+                        check(result)
+                    except AIError as exc:
+                        raise ProviderFailure(
+                            exc, exc.code, retryable=settings.provider_fallback_on_rejected
+                        ) from exc
+                return result
             except AIError as exc:
                 error = exc.category if isinstance(exc, ProviderFailure) else exc.code
                 if not isinstance(exc, ProviderFailure) or not exc.retryable:
                     raise
                 last = exc
-                pool_retry = (
-                    route
-                    if route.model.endswith(":free")
+                if (
+                    pool_retry is None
+                    and route.model.endswith(":free")
                     and 0 < exc.shared_pool_wait <= settings.provider_shared_pool_retry_max_wait_seconds
-                    else None
-                )
+                ):
+                    pool_retry = route
             except asyncio.CancelledError:
                 error = "deadline_exceeded" if loop.time() >= deadline else "cancelled"
                 raise
@@ -275,9 +293,10 @@ class OpenAICompatibleProvider:
         if isinstance(approval, RouteApproval) and approval.max_price:
             max_price = approval.max_price.model_dump()
             max_cost = Decimal(str(approval.max_cost_usd))
+        # Only an explicit development route for fabricated data can relax retention.
+        relaxed = isinstance(approval, DevelopmentRoute) and approval.privacy == "provider_default"
         body["provider"] = {
-            "data_collection": "deny",
-            "zdr": True,
+            **({"data_collection": "allow"} if relaxed else {"data_collection": "deny", "zdr": True}),
             "only": [approval.endpoint],
             "allow_fallbacks": False,
             "require_parameters": True,
@@ -338,15 +357,21 @@ class OpenAICompatibleProvider:
             raise ProviderFailure(model_not_configured(), category)
         if status != 200:
             retry = status in (404, 408, 500, 502, 503, 504)
+            # One model may refuse parameters or sizes that another accepts.
+            refused = status in (400, 413, 422) and settings.provider_fallback_on_rejected
             raise ProviderFailure(
                 AIError(502, "model_error", "The writing model returned an error."),
                 "provider_unavailable" if retry else "request_rejected",
-                retryable=retry,
+                retryable=retry or refused,
             )
         try:
             result = _parse_completion(response, route.model)
-        except AIError:
-            # A malformed success cannot prove the request was free.
+        except AIError as exc:
+            if _reported_cost(response) == 0:
+                raise ProviderFailure(
+                    exc, exc.code, retryable=settings.provider_fallback_on_rejected
+                ) from exc
+            # Without a verified zero cost, a malformed success cannot prove the request was free.
             route.blocked = True
             raise
         if result.cost is None or result.cost > max_cost:
@@ -363,6 +388,20 @@ class OpenAICompatibleProvider:
                 other.blocked = True
             raise AIError(503, "cost_unverified", "Provider cost could not be verified.")
         return result
+
+
+def _cost(usage: dict[str, Any]) -> Decimal | None:
+    amount = usage.get("cost")
+    cost = Decimal(str(amount)) if type(amount) in (float, int) else None
+    return cost if cost is not None and cost.is_finite() and cost >= 0 else None
+
+
+def _reported_cost(response: httpx.Response) -> Decimal | None:
+    try:
+        usage = response.json()["usage"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return _cost(usage) if isinstance(usage, dict) else None
 
 
 def _parse_completion(response: httpx.Response, model: str) -> Completion:
@@ -383,11 +422,9 @@ def _parse_completion(response: httpx.Response, model: str) -> Completion:
     finish_reason = choices[0].get("finish_reason")
     raw_usage = payload.get("usage")
     usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
-    amount = usage.get("cost")
-    cost = Decimal(str(amount)) if type(amount) in (float, int) else None
     return Completion(
         model=model,
-        cost=cost if cost is not None and cost.is_finite() and cost >= 0 else None,
+        cost=_cost(usage),
         text=content,
         finish_reason=finish_reason if isinstance(finish_reason, str) else None,
         input_tokens=_int(usage.get("prompt_tokens")),

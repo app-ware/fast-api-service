@@ -44,6 +44,7 @@ class FakeProvider:
         deadline: float | None = None,
         request_id: str | None = None,
         classifier: bool = False,
+        check: Callable[[Completion], None] | None = None,
     ) -> Completion:
         if classifier:
             self.reviewing.set()

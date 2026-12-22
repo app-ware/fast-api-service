@@ -17,7 +17,7 @@ from app.grounding import grounded, grounded_choices
 from app.neutral_drafts import neutral_draft
 from app.output import validate_output
 from app.prompts import build_draft_messages, build_messages
-from app.provider import ChatProvider
+from app.provider import ChatProvider, Completion
 from app.schemas import AssistRequest, AssistResponse
 
 logger = logging.getLogger("icare_ai.assist")
@@ -54,6 +54,26 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
             messages = build_draft_messages(profile, request.context, request.language, choices)
         else:
             messages = build_messages(profile, request.action, request.text, request.language)
+
+        def usable(answer: Completion) -> str:
+            text = validate_output(
+                answer,
+                source=request.text,
+                action=request.action,
+                language=request.language,
+                required=request.context.tokens(request.fieldId) if request.context else (),
+            )
+            if len(text) > POLICIES[request.fieldId]["maxChars"]:
+                raise AIError(502, "output_too_long", "Suggestion is too long.")
+            if POLICIES[request.fieldId]["editor"] == "input" and ("\n" in text or "\r" in text):
+                raise AIError(502, "invalid_format", "Invalid suggestion format.")
+            if request.action == Action.draft and not grounded(text, request.fieldId, choices):
+                raise AIError(502, "unsupported_content", "The suggestion could not be verified.")
+            return text
+
+        def check_answer(answer: Completion) -> None:
+            usable(answer)
+
         try:
             async with asyncio.timeout_at(generation_deadline):
                 completion = await provider.complete(
@@ -61,6 +81,7 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
                     max_tokens=max_tokens,
                     deadline=generation_deadline,
                     request_id=request_id,
+                    check=check_answer,
                 )
         except TimeoutError as exc:
             raise AIError(
@@ -68,21 +89,9 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
             ) from exc
         cost = str(completion.cost) if completion.cost is not None else None
         tokens = (completion.input_tokens, completion.output_tokens)
-        text = validate_output(
-            completion,
-            source=request.text,
-            action=request.action,
-            language=request.language,
-            required=request.context.tokens(request.fieldId) if request.context else (),
-        )
-
-        if len(text) > POLICIES[request.fieldId]["maxChars"]:
-            raise AIError(502, "output_too_long", "Suggestion is too long.")
-        if POLICIES[request.fieldId]["editor"] == "input" and ("\n" in text or "\r" in text):
-            raise AIError(502, "invalid_format", "Invalid suggestion format.")
-        if request.action == Action.draft:
-            if not request.context or not grounded(text, request.fieldId, choices):
-                raise AIError(502, "unsupported_content", "The suggestion could not be verified.")
+        # Checked again here, so a provider that ignores ``check`` cannot bypass validation.
+        text = usable(completion)
+        if request.action == Action.draft and request.context:
             review = classifier_messages(
                 field=request.fieldId.value,
                 action=request.action.value,
@@ -91,6 +100,12 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
                 context=request.context.root,
                 candidate=text,
             )
+
+            def check_verdict(answer: Completion) -> None:
+                # Another reviewer may replace an unusable verdict. A clear NO is final.
+                if decision(answer.text, answer.finish_reason) is None:
+                    raise AIError(502, "classifier_invalid", "The suggestion could not be verified.")
+
             try:
                 async with asyncio.timeout_at(deadline):
                     verdict = await provider.complete(
@@ -99,6 +114,7 @@ async def generate(request: AssistRequest, settings: Settings, provider: ChatPro
                         deadline=deadline,
                         request_id=request_id,
                         classifier=True,
+                        check=check_verdict,
                     )
             except TimeoutError as exc:
                 raise AIError(504, "deadline_exceeded", "The suggestion took too long.") from exc

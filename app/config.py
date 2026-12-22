@@ -37,6 +37,9 @@ class DevelopmentRoute(Route):
 
     model: str = Field(pattern=FREE_MODEL)
     roles: list[Literal["generation", "classification"]] = Field(min_length=1, max_length=2)
+    # provider_default permits endpoints that may log or train on prompts. Fabricated data only.
+    # RouteApproval has no such field, so staging and production always require strict privacy.
+    privacy: Literal["strict", "provider_default"] = "strict"
 
 
 class PriceCaps(BaseModel):
@@ -76,6 +79,8 @@ class Settings(BaseSettings):
     provider_cost_policy: Literal["free_only", "paid_allowed"] = "free_only"
     classifier_max_tokens: int = Field(512, gt=0)
     classifier_model: str = ""
+    # Ordered alternatives when a reviewer is busy or unusable. Development routes only.
+    classifier_fallback_models: list[str] = Field(default_factory=list)
     classifier_approval: RouteApproval | None = None
     classifier_reserve_seconds: float = Field(6.0, gt=0, allow_inf_nan=False)
     route_approval: RouteApproval | None = None
@@ -109,6 +114,8 @@ class Settings(BaseSettings):
     provider_max_tokens: int | None = Field(None, gt=0)
     provider_fallback_models: list[str] = Field(default_factory=list)
     provider_fallback_reserve_seconds: float = Field(4.0, gt=0, allow_inf_nan=False)
+    # Also try the next model after an unusable answer or a request the model does not accept.
+    provider_fallback_on_rejected: bool = False
     provider_reasoning_effort: str | None = None
     # Zero disables the single retry after an explicit shared-pool rejection.
     provider_shared_pool_retry_max_wait_seconds: float = Field(0, ge=0, le=60, allow_inf_nan=False)
@@ -120,6 +127,10 @@ class Settings(BaseSettings):
     @property
     def models(self) -> list[str]:
         return [self.provider_model, *self.provider_fallback_models]
+
+    @property
+    def classifier_models(self) -> list[str]:
+        return [self.classifier_model, *self.classifier_fallback_models]
 
     def route_for(self, model: str, *, classifier: bool = False) -> Route | None:
         if self.development_routes:
@@ -151,6 +162,13 @@ class Settings(BaseSettings):
             raise ValueError("Each model may have only one approved endpoint")
         if self.classifier_model and not re.fullmatch(pattern, self.classifier_model):
             raise ValueError("Invalid classifier for the configured cost policy")
+        if self.classifier_fallback_models:
+            if not self.development_routes:
+                raise ValueError("Classifier fallbacks require development routes")
+            if any(not re.fullmatch(FREE_MODEL, model) for model in self.classifier_models):
+                raise ValueError("Classifier fallbacks require vendor/model:free")
+            if len({m.casefold() for m in self.classifier_models}) != len(self.classifier_models):
+                raise ValueError("Duplicate classifier model")
         approvals = [*self.route_approvals, self.route_approval, self.classifier_approval]
         for approval in approvals:
             if approval and approval.environment and approval.environment != self.app_env:
@@ -165,10 +183,8 @@ class Settings(BaseSettings):
             for route in self.development_routes:
                 if "generation" in route.roles and route.model not in self.models:
                     raise ValueError("Development route missing from generation order")
-                if "classification" in route.roles and route.model != self.classifier_model:
+                if "classification" in route.roles and route.model not in self.classifier_models:
                     raise ValueError("Development classifier mismatch")
-                if route.reasoning != self.provider_reasoning_effort:
-                    raise ValueError("Development reasoning mismatch")
         if self.classifier_approval:
             judge = self.classifier_approval
             if judge.model != self.classifier_model:
